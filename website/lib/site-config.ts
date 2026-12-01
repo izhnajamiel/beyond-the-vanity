@@ -4,7 +4,7 @@ export const siteConfig = {
   nav: [
     { href: '/', label: 'Home' },
     { href: '/dashboard', label: 'Dashboard' },
-    { href: '/safety-news', label: 'Safety News' },
+    { href: '/data-management', label: 'Data Management' },
   ],
   // Replace with the project team's names before publishing.
   authors: ['BI Consulting Project Team'],

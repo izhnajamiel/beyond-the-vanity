@@ -32,7 +32,7 @@ export function ExploreInsights({ summary }: { summary: DashboardSummary }) {
         <PillLink href="/dashboard" variant="solid">
           Open the Dashboard
         </PillLink>
-        <PillLink href="/safety-news">Read Safety News</PillLink>
+        <PillLink href="/data-management">Data Management</PillLink>
       </div>
     </section>
   )
