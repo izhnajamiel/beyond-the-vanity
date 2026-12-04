@@ -1,5 +1,4 @@
-'use server'
-
+// The snapshot preview keeps writes disabled and can be served as static files.
 import { getDatabaseStatus } from '@/lib/data/db'
 import type { EntityKey, MutationResult } from '@/lib/data/management-types'
 
