@@ -103,7 +103,7 @@ export function DashboardView({ snapshot }: { snapshot: DashboardSummary }) {
         )}
         <p className="mx-auto mt-6 max-w-3xl text-center text-xs leading-relaxed text-muted-foreground">
           Observations are calculated directly from the dataset and describe reporting frequency only. They are not safety
-          classifications. Source: {s.generatedFrom}, {siteConfig.dataset.publisher}.
+          classifications. Source: {siteConfig.dataset.name}, {siteConfig.dataset.publisher}.
         </p>
       </section>
 
