@@ -21,11 +21,7 @@ function imported<T extends Record<string, unknown>>(
   }
 }
 
-/**
- * Data-access seam for the Data Management portal. When MySQL is connected,
- * replace the snapshot reads with parameterized SELECTs that return the same
- * ManagementData shape (imported + company-entered rows, plus activity_log).
- */
+/** Supplies the bundled CSCP management preview for the static site export. */
 export async function getManagementData(): Promise<ManagementData> {
   return {
     database: getDatabaseStatus(),

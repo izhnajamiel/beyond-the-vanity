@@ -6,7 +6,13 @@ import { cn } from '@/lib/utils'
 import { ManagementSection } from './management-section'
 import { sections } from './sections'
 
-export function ManagementWorkspace({ records }: { records: Record<EntityKey, ManagedRecord[]> }) {
+export function ManagementWorkspace({
+  records,
+  readOnly,
+}: {
+  records: Record<EntityKey, ManagedRecord[]>
+  readOnly: boolean
+}) {
   const [active, setActive] = useState<EntityKey>('products')
   const section = sections.find((s) => s.key === active) ?? sections[0]
 
@@ -45,7 +51,7 @@ export function ManagementWorkspace({ records }: { records: Record<EntityKey, Ma
       </div>
 
       <div role="tabpanel" id={`panel-${section.key}`} aria-labelledby={`tab-${section.key}`} className="mt-6">
-        <ManagementSection key={section.key} section={section} records={records[section.key]} />
+        <ManagementSection key={section.key} section={section} records={records[section.key]} readOnly={readOnly} />
       </div>
     </div>
   )

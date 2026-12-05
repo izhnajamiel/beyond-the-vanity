@@ -116,7 +116,7 @@ export const sections: SectionDef[] = [
     key: 'activity',
     label: 'Activity Logs',
     singular: 'log entry',
-    description: 'An append-only history of every create, update, and delete made through this portal.',
+    description: 'Activity associated with the records shown.',
     columns: [
       { key: 'occurredAt', label: 'When', format: 'date', primary: true },
       { key: 'action', label: 'Action' },
@@ -128,7 +128,6 @@ export const sections: SectionDef[] = [
     filter: { key: 'action', label: 'Action', allLabel: 'All actions' },
     fields: [],
     readOnly: true,
-    emptyMessage:
-      'No activity recorded yet. Changes will be logged here once the database is connected and records are added, edited, or deleted.',
+    emptyMessage: 'No activity is available.',
   },
 ]

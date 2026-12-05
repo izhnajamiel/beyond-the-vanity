@@ -1,0 +1,24 @@
+[Unit]
+Description=Beyond the Vanity public MySQL reporting API
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+DynamicUser=yes
+LoadCredential=mysql.json:/etc/beyondthevanity-data/mysql.json
+WorkingDirectory=/srv/beyondthevanity-data
+ExecStart=/srv/beyondthevanity-data/venv/bin/python /srv/beyondthevanity-data/server.py --config ${CREDENTIALS_DIRECTORY}/mysql.json
+Restart=on-failure
+RestartSec=5s
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+MemoryMax=128M
+TasksMax=12
+
+[Install]
+WantedBy=multi-user.target

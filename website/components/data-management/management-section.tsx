@@ -38,12 +38,22 @@ function IconButton({
   )
 }
 
-export function ManagementSection({ section, records }: { section: SectionDef; records: ManagedRecord[] }) {
+export function ManagementSection({
+  section,
+  records,
+  readOnly,
+}: {
+  section: SectionDef
+  records: ManagedRecord[]
+  readOnly: boolean
+}) {
+  const canEdit = !readOnly && !section.readOnly
   const [query, setQuery] = useState('')
   const [origin, setOrigin] = useState<'all' | RecordOrigin>('all')
   const [filterValue, setFilterValue] = useState('all')
   const [page, setPage] = useState(0)
-  const [viewing, setViewing] = useState<ManagedRecord | null>(null)
+  const [viewingId, setViewingId] = useState<string | null>(null)
+  const viewing = records.find((record) => record.id === viewingId) ?? null
   const [editing, setEditing] = useState<ManagedRecord | null>(null)
   const [formOpen, setFormOpen] = useState(false)
   const [deleting, setDeleting] = useState<ManagedRecord | null>(null)
@@ -81,7 +91,7 @@ export function ManagementSection({ section, records }: { section: SectionDef; r
           </h2>
           <p className="mt-1 max-w-xl text-sm leading-relaxed text-muted-foreground">{section.description}</p>
         </div>
-        {!section.readOnly && (
+        {canEdit && (
           <button
             type="button"
             onClick={() => {
@@ -193,10 +203,10 @@ export function ManagementSection({ section, records }: { section: SectionDef; r
                     </td>
                     <td className="px-4 py-2">
                       <div className="flex justify-end gap-0.5">
-                        <IconButton label={`View ${section.singular}`} onClick={() => setViewing(r)}>
+                        <IconButton label={`View ${section.singular}`} onClick={() => setViewingId(r.id)}>
                           <Eye className="size-4" aria-hidden="true" />
                         </IconButton>
-                        {!section.readOnly &&
+                        {canEdit &&
                           (locked ? (
                             <span
                               className="flex size-8 items-center justify-center text-muted-foreground/70"
@@ -251,8 +261,8 @@ export function ManagementSection({ section, records }: { section: SectionDef; r
         )}
       </div>
 
-      <ViewRecordDialog record={viewing} section={section} onOpenChange={(o) => !o && setViewing(null)} />
-      {!section.readOnly && (
+      <ViewRecordDialog record={viewing} section={section} onOpenChange={(o) => !o && setViewingId(null)} />
+      {canEdit && (
         <>
           <RecordFormDialog open={formOpen} section={section} record={editing} onOpenChange={setFormOpen} />
           <DeleteRecordDialog record={deleting} section={section} onOpenChange={(o) => !o && setDeleting(null)} />
