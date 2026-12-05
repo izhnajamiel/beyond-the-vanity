@@ -77,7 +77,7 @@ def dashboard(cursor):
                 SELECT MIN(initial_date_reported) first_report FROM chemical_reports
                 WHERE record_origin = 'CSCP_IMPORT' AND initial_date_reported IS NOT NULL
                 GROUP BY product_id
-            ) by_product GROUP BY YEAR(first_report) ORDER BY YEAR(first_report)
+            ) by_product GROUP BY CAST(YEAR(first_report) AS CHAR) ORDER BY year
         """),
         "chemicalsPerProduct": all_rows(cursor, """
             SELECT IF(chemical_count >= 5, '5+', CAST(chemical_count AS CHAR)) name, COUNT(*) count
