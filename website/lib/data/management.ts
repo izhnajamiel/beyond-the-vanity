@@ -37,10 +37,14 @@ export async function getManagementData(): Promise<ManagementData> {
       companies: cscpSummary.totals.companies,
       reports: cscpSummary.totals.records,
     },
-    products: sample.products.map((p) => imported(p, p.initialReported, p.mostRecentReported)),
+    products: sample.products.map((p) =>
+      imported(p, p.initialReported, p.mostRecentReported),
+    ),
     chemicals: sample.chemicals.map((c) => imported(c, null, null)),
     companies: sample.companies.map((c) => imported(c, null, null)),
-    reports: sample.reports.map((r) => imported(r, r.createdAt, r.updatedAt)),
+    reports: sample.reports.map((r) =>
+      imported(r, r.createdAt, r.updatedAt),
+    ),
     activity: [],
   }
 }

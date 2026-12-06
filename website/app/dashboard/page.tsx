@@ -4,7 +4,8 @@ import { getDashboardSummary } from '@/lib/data/repository'
 
 export const metadata: Metadata = {
   title: 'Dashboard',
-  description: 'Key reporting metrics from the California Safe Cosmetics Program dataset.',
+  description:
+    'Explore reported cosmetic ingredients, product categories, and reporting trends.',
 }
 
 export default async function DashboardPage() {
