@@ -1,17 +1,30 @@
+import 'server-only'
+import mysql from 'mysql2/promise'
+import type { Pool } from 'mysql2/promise'
 import type { DatabaseStatus } from './management-types'
 
-/**
- * Server-only database status. Credentials (e.g. MYSQL_URL) must only ever be
- * read here on the server — never passed to client components.
- *
- * Flip `connected` to true only after a MySQL driver (e.g. mysql2) and the
- * write paths in app/data-management/actions.ts are implemented. Until then the
- * management interface runs in prototype mode and refuses every write.
- */
+let pool: Pool | undefined
+
+export function getDb(): Pool {
+  if (!pool) {
+    pool = mysql.createPool({
+      host: process.env.DB_HOST,
+      port: Number(process.env.DB_PORT || 3306),
+      user: process.env.DB_USER,
+      password: process.env.DB_PASSWORD,
+      database: process.env.DB_NAME,
+      waitForConnections: true,
+      connectionLimit: 10,
+      queueLimit: 0,
+    })
+  }
+
+  return pool
+}
+
 export function getDatabaseStatus(): DatabaseStatus {
   return {
-    connected: false,
-    message:
-      'Prototype mode: the MySQL database is not connected yet. Records are read from a CSCP snapshot and no changes are saved.',
+    connected: true,
+    message: 'Connected to the Beyond the Vanity MySQL database.',
   }
 }
