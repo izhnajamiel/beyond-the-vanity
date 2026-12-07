@@ -1,24 +1,80 @@
 'use client'
 
-import { CategoryBarChart, DistributionChart, YearTrendChart } from '@/components/dashboard/charts'
-import { KpiCard, Panel, RankedBars } from '@/components/dashboard/panels'
+import { Suspense, type ReactNode } from 'react'
+import { useSearchParams } from 'next/navigation'
+import { DashboardFilters } from '@/components/dashboard/dashboard-filters'
+import { DashboardInteractive } from '@/components/dashboard/dashboard-interactive'
 import { DashboardDataSource } from '@/components/site/dashboard-data-source'
 import { PillHeading, PillLink, PinkDivider, ScriptTitle } from '@/components/site/ornaments'
 import type { DashboardSummary } from '@/lib/data/cscp-summary'
-import { useLiveData } from '@/lib/data/use-live-data'
+import { useLiveData, type DataSource } from '@/lib/data/use-live-data'
 import { siteConfig } from '@/lib/site-config'
 
-const fmt = new Intl.NumberFormat('en-US')
 const pct = (n: number, d: number) => `${((n / d) * 100).toFixed(1)}%`
+const apiPath = '/api/vanity/dashboard'
+const filterNames = ['year', 'category', 'brand', 'company']
+const emptyOptions = { years: [], categories: [], brands: [], companies: [] }
 
 export function DashboardView({ snapshot }: { snapshot: DashboardSummary }) {
-  const { data: s, source } = useLiveData('/api/vanity/dashboard', snapshot)
+  return (
+    <Suspense fallback={<DashboardContent summary={snapshot} source="loading" />}>
+      <LiveDashboard snapshot={snapshot} />
+    </Suspense>
+  )
+}
+
+function LiveDashboard({ snapshot }: { snapshot: DashboardSummary }) {
+  const search = useSearchParams()
+  const filters = new URLSearchParams()
+  for (const name of filterNames) {
+    const value = search.get(name)
+    if (value) filters.set(name, value)
+  }
+  const query = filters.toString()
+  const endpoint = query ? `${apiPath}?${query}` : apiPath
+  const options = useLiveData<Parameters<typeof DashboardFilters>[0]>(`${apiPath}?options=1`, emptyOptions)
+
+  return (
+    <DashboardResults
+      key={endpoint}
+      endpoint={endpoint}
+      snapshot={snapshot}
+      filtered={Boolean(query)}
+      filterPanel={options.source === 'live' && <DashboardFilters {...options.data} />}
+    />
+  )
+}
+
+function DashboardResults({ endpoint, snapshot, filtered, filterPanel }: {
+  endpoint: string
+  snapshot: DashboardSummary
+  filtered: boolean
+  filterPanel: ReactNode
+}) {
+  const { data, source } = useLiveData(endpoint, snapshot)
+  return (
+    <DashboardContent
+      summary={data}
+      source={source}
+      filtered={filtered}
+      filterPanel={filterPanel}
+    />
+  )
+}
+
+function DashboardContent({ summary: s, source, filtered = false, filterPanel }: {
+  summary: DashboardSummary
+  source: DataSource
+  filtered?: boolean
+  filterPanel?: ReactNode
+}) {
   const t = s.totals
   const singleChem = s.chemicalsPerProduct.find((c) => c.name === '1')?.count ?? 0
   const [topChemical] = s.topChemicals
   const [topCategory] = s.categories
   const startYear = s.reportingWindow.start.slice(0, 4)
   const endYear = s.reportingWindow.end.slice(0, 4)
+  const ready = !filtered || source === 'live'
 
   const observations = t.products > 0
     ? [
@@ -34,12 +90,13 @@ export function DashboardView({ snapshot }: { snapshot: DashboardSummary }) {
       <header className="text-center">
         <ScriptTitle className="text-6xl sm:text-7xl">Insights Dashboard</ScriptTitle>
         <p className="mx-auto mt-5 max-w-2xl text-pretty text-sm uppercase tracking-[0.25em] text-foreground/75">
-          Chemical reporting patterns · CSCP {startYear && [startYear, endYear].filter(Boolean).join('–')}
+          Chemical reporting patterns · CSCP {ready && startYear && [startYear, endYear].filter(Boolean).join('–')}
         </p>
         <PinkDivider className="mx-auto mt-8 max-w-md" />
       </header>
 
-      <DashboardDataSource source={source} className="mt-4 text-center text-xs text-muted-foreground" />
+      {!filtered && <DashboardDataSource source={source} className="mt-4 text-center text-xs text-muted-foreground" />}
+      {filterPanel && <div className="mt-8">{filterPanel}</div>}
 
       <div className="mt-8 rounded-2xl border border-rose/40 bg-secondary/60 p-5 text-sm leading-relaxed">
         <strong className="font-medium text-rose">Reading these figures: </strong>
@@ -48,48 +105,13 @@ export function DashboardView({ snapshot }: { snapshot: DashboardSummary }) {
         distinct products (CDPH IDs); one product may report several chemicals.
       </div>
 
-      <section aria-labelledby="kpi-heading" className="mt-12">
-        <h2 id="kpi-heading" className="sr-only">
-          Key metrics
-        </h2>
-        <dl className="grid grid-cols-2 gap-4 md:grid-cols-4">
-          <KpiCard label="Products reported" value={fmt.format(t.products)} />
-          <KpiCard label="Chemical records" value={fmt.format(t.records)} />
-          <KpiCard label="Reporting companies" value={fmt.format(t.companies)} />
-          <KpiCard label="Brands" value={fmt.format(t.brands)} />
-          <KpiCard label="Distinct chemicals" value={fmt.format(t.chemicals)} />
-          <KpiCard label="Primary categories" value={fmt.format(t.primaryCategories)} />
-          <KpiCard label="Discontinued products" value={fmt.format(t.discontinuedProducts)} />
-          <KpiCard label="Avg. chemicals / product" value={t.avgChemicalsPerProduct.toFixed(2)} />
-        </dl>
-      </section>
+      {ready ? <DashboardInteractive summary={s} /> : (
+        <p role="status" className="mt-10 text-center text-muted-foreground">
+          {source === 'loading' ? 'Loading filtered results…' : 'Unable to load filtered results.'}
+        </p>
+      )}
 
-      <div className="mt-12 grid gap-6 lg:grid-cols-2">
-        <Panel
-          title="Most Reported Chemicals"
-          description="Number of distinct products reporting each chemical."
-        >
-          <RankedBars items={s.topChemicals} unit="products" />
-        </Panel>
-        <Panel title="Products by Category" description="Distinct reported products in the eight largest primary categories.">
-          <CategoryBarChart data={s.categories} />
-        </Panel>
-        <Panel
-          title="Products by Year First Reported"
-          description={`Based on each product's initial report date.${s.reportingWindow.end ? ` Data through ${s.reportingWindow.end}.` : ''}`}
-          className="lg:col-span-2"
-        >
-          <YearTrendChart data={s.productsByInitialReportYear} />
-        </Panel>
-        <Panel title="Chemicals per Product" description="How many reportable chemicals each product lists.">
-          <DistributionChart data={s.chemicalsPerProduct} />
-        </Panel>
-        <Panel title="Top Reporting Companies" description="Companies with the most distinct reported products.">
-          <RankedBars items={s.topCompanies} unit="products" />
-        </Panel>
-      </div>
-
-      <section aria-labelledby="obs-heading" className="mt-16">
+      {ready && <section aria-labelledby="obs-heading" className="mt-16">
         <PillHeading id="obs-heading">Descriptive Observations</PillHeading>
         <ul className="mx-auto mt-8 grid max-w-4xl gap-4 sm:grid-cols-2">
           {observations.map((o) => (
@@ -105,7 +127,7 @@ export function DashboardView({ snapshot }: { snapshot: DashboardSummary }) {
           Observations are calculated directly from the dataset and describe reporting frequency only. They are not safety
           classifications. Source: {siteConfig.dataset.name}, {siteConfig.dataset.publisher}.
         </p>
-      </section>
+      </section>}
 
       <section aria-labelledby="bi-heading" className="mt-16 rounded-[2rem] border border-blush bg-card p-8 text-center">
         <h2 id="bi-heading" className="font-script text-4xl text-rose sm:text-5xl">

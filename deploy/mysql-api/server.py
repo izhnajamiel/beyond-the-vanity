@@ -4,8 +4,10 @@ import argparse
 from http.server import BaseHTTPRequestHandler, HTTPServer
 import json
 from pathlib import Path
+import re
 import sys
 import time
+from urllib.parse import parse_qs
 
 import pymysql
 
@@ -13,7 +15,9 @@ import pymysql
 SCHEMA = "2026_3dsa_5_beyondthevanity"
 SOURCE = "CSCP public reporting data · MySQL on AWS RDS"
 CACHE_SECONDS = 300
+CACHE_LIMIT = 32
 CONFIG = Path("/etc/beyondthevanity-data/mysql.json")
+FILTER_COLUMNS = {"category": "primary_category_id", "brand": "brand_id", "company": "company_id"}
 
 
 def connect(config):
@@ -26,66 +30,150 @@ def connect(config):
     )
 
 
-def all_rows(cursor, sql):
-    cursor.execute(sql)
+def all_rows(cursor, sql, params=None):
+    cursor.execute(sql, params)
     return cursor.fetchall()
 
 
-def dashboard(cursor):
-    counts = all_rows(cursor, """
+def dashboard_request(query):
+    try:
+        params = parse_qs(query, strict_parsing=True, keep_blank_values=True, max_num_fields=4)
+    except ValueError as error:
+        raise ValueError("Invalid dashboard filters") from error
+    if params == {"options": ["1"]}:
+        return "options", {}
+    filters = {}
+    for key, values in params.items():
+        if len(values) != 1:
+            raise ValueError("Invalid dashboard filters")
+        value = values[0]
+        if key == "year" and re.fullmatch(r"[1-9][0-9]{3}", value) and int(value) < 9999:
+            filters[key] = int(value)
+        elif key in FILTER_COLUMNS and re.fullmatch(r"[1-9][0-9]{0,14}", value):
+            filters[key] = int(value)
+        else:
+            raise ValueError("Invalid dashboard filters")
+    return "dashboard", filters
+
+
+def dashboard_scope(filters):
+    conditions = ["p.record_origin = 'CSCP_IMPORT'"]
+    params = []
+    for key, column in FILTER_COLUMNS.items():
+        if key in filters:
+            conditions.append(f"p.{column} = %s")
+            params.append(filters[key])
+
+    report_dates = ""
+    if "year" in filters:
+        dates = (f"{filters['year']}-01-01", f"{filters['year']+1}-01-01")
+        conditions.append("""
+            EXISTS (
+                SELECT 1 FROM chemical_reports yr
+                WHERE yr.product_id = p.product_id AND yr.record_origin = 'CSCP_IMPORT'
+                    AND yr.initial_date_reported >= %s AND yr.initial_date_reported < %s
+            )
+        """)
+        params.extend(dates)
+        report_dates = "AND r.initial_date_reported >= %s AND r.initial_date_reported < %s"
+        params.extend(dates)
+
+    return f"""
+        WITH selected_products AS (
+            SELECT p.product_id, p.company_id, p.brand_id, p.primary_category_id
+            FROM products p WHERE {' AND '.join(conditions)}
+        ), selected_reports AS (
+            SELECT r.product_id, r.chemical_id, r.discontinued_date, r.chemical_date_removed_cleaned,
+                r.initial_date_reported, r.most_recent_date_reported
+            FROM chemical_reports r JOIN selected_products p USING (product_id)
+            WHERE r.record_origin = 'CSCP_IMPORT' {report_dates}
+        )
+    """, tuple(params)
+
+
+def dashboard_options(cursor):
+    options = {}
+    for key, table, id_column, name_column in (
+        ("categories", "primary_categories", "primary_category_id", "primary_category"),
+        ("brands", "brands", "brand_id", "brand_name"),
+        ("companies", "companies", "company_id", "company_name"),
+    ):
+        options[key] = all_rows(cursor, f"SELECT {id_column} id, {name_column} name FROM {table} ORDER BY name, id")
+    options["years"] = [row["year"] for row in all_rows(cursor, """
+        SELECT DISTINCT CAST(YEAR(initial_date_reported) AS CHAR) year
+        FROM chemical_reports
+        WHERE record_origin = 'CSCP_IMPORT' AND initial_date_reported IS NOT NULL
+        ORDER BY year
+    """)]
+    return options
+
+
+def dashboard(cursor, filters):
+    scope, params = dashboard_scope(filters)
+
+    def rows(query):
+        return all_rows(cursor, scope + query, params or None)
+
+    dimension_counts = """
+        (SELECT COUNT(*) FROM companies) companies,
+        (SELECT COUNT(*) FROM brands) brands,
+        (SELECT COUNT(*) FROM chemicals) chemicals,
+        (SELECT COUNT(*) FROM primary_categories) primaryCategories,
+    """ if not filters else """
+        (SELECT COUNT(DISTINCT company_id) FROM selected_products) companies,
+        (SELECT COUNT(DISTINCT brand_id) FROM selected_products) brands,
+        COUNT(DISTINCT chemical_id) chemicals,
+        (SELECT COUNT(DISTINCT primary_category_id) FROM selected_products) primaryCategories,
+    """
+    counts = rows(f"""
         SELECT COUNT(*) records,
-            (SELECT COUNT(*) FROM products WHERE record_origin = 'CSCP_IMPORT') products,
-            (SELECT COUNT(*) FROM companies) companies,
-            (SELECT COUNT(*) FROM brands) brands,
-            (SELECT COUNT(*) FROM chemicals) chemicals,
-            (SELECT COUNT(*) FROM primary_categories) primaryCategories,
+            (SELECT COUNT(*) FROM selected_products) products,
+            {dimension_counts}
             COUNT(DISTINCT CASE WHEN discontinued_date IS NOT NULL THEN product_id END) discontinuedProducts,
             COUNT(chemical_date_removed_cleaned) chemicalRemovedRecords,
             COUNT(DISTINCT product_id, chemical_id) distinctProductChemicals,
             MIN(initial_date_reported) firstReport,
             MAX(most_recent_date_reported) latestReport
-        FROM chemical_reports WHERE record_origin = 'CSCP_IMPORT'
+        FROM selected_reports
     """)[0]
     start, end = counts.pop("firstReport"), counts.pop("latestReport")
-    if not counts["records"] or not counts["products"] or not start or not end:
+    if not filters and (not counts["records"] or not counts["products"] or not start or not end):
         raise RuntimeError("The CSCP reporting data has not been loaded")
-    counts["avgChemicalsPerProduct"] = round(counts.pop("distinctProductChemicals") / counts["products"], 2)
+    counts["avgChemicalsPerProduct"] = round(counts.pop("distinctProductChemicals") / (counts["products"] or 1), 2)
     return {
         "generatedFrom": SOURCE,
-        "reportingWindow": {"start": start.isoformat(), "end": end.isoformat()},
+        "reportingWindow": {"start": start.isoformat() if start else "", "end": end.isoformat() if end else ""},
         "totals": counts,
-        "topChemicals": all_rows(cursor, """
+        "topChemicals": rows("""
             SELECT c.chemical_name name, COUNT(DISTINCT r.product_id) count
-            FROM chemical_reports r JOIN chemicals c USING (chemical_id)
-            WHERE r.record_origin = 'CSCP_IMPORT'
+            FROM selected_reports r JOIN chemicals c USING (chemical_id)
             GROUP BY c.chemical_id, c.chemical_name ORDER BY count DESC, name LIMIT 8
         """),
-        "categories": all_rows(cursor, """
+        "categories": rows("""
             SELECT c.primary_category name, COUNT(*) count
-            FROM products p JOIN primary_categories c USING (primary_category_id)
-            WHERE p.record_origin = 'CSCP_IMPORT'
+            FROM selected_products p JOIN primary_categories c USING (primary_category_id)
             GROUP BY c.primary_category_id, c.primary_category ORDER BY count DESC, name LIMIT 8
         """),
-        "topCompanies": all_rows(cursor, """
+        "topCompanies": rows("""
             SELECT c.company_name name, COUNT(*) count
-            FROM products p JOIN companies c USING (company_id)
-            WHERE p.record_origin = 'CSCP_IMPORT'
+            FROM selected_products p JOIN companies c USING (company_id)
             GROUP BY c.company_id, c.company_name ORDER BY count DESC, name LIMIT 6
         """),
-        "productsByInitialReportYear": all_rows(cursor, """
+        "productsByInitialReportYear": rows("""
             SELECT CAST(YEAR(first_report) AS CHAR) year, COUNT(*) count FROM (
-                SELECT MIN(initial_date_reported) first_report FROM chemical_reports
-                WHERE record_origin = 'CSCP_IMPORT' AND initial_date_reported IS NOT NULL
+                SELECT MIN(initial_date_reported) first_report FROM selected_reports
+                WHERE initial_date_reported IS NOT NULL
                 GROUP BY product_id
             ) by_product GROUP BY CAST(YEAR(first_report) AS CHAR) ORDER BY year
         """),
-        "chemicalsPerProduct": all_rows(cursor, """
-            SELECT IF(chemical_count >= 5, '5+', CAST(chemical_count AS CHAR)) name, COUNT(*) count
-            FROM (
-                SELECT p.product_id, COUNT(DISTINCT r.chemical_id) chemical_count FROM products p
-                LEFT JOIN chemical_reports r ON r.product_id = p.product_id AND r.record_origin = 'CSCP_IMPORT'
-                WHERE p.record_origin = 'CSCP_IMPORT' GROUP BY p.product_id
-            ) by_product GROUP BY name ORDER BY name
+        "chemicalsPerProduct": rows("""
+            SELECT IF(chemical_count >= 5, '5+', CAST(COALESCE(chemical_count, 0) AS CHAR)) name, COUNT(*) count
+            FROM selected_products p
+            LEFT JOIN (
+                SELECT product_id, COUNT(DISTINCT chemical_id) chemical_count
+                FROM selected_reports GROUP BY product_id
+            ) by_product USING (product_id)
+            GROUP BY name ORDER BY name
         """),
     }
 
@@ -160,12 +248,14 @@ def management(cursor, totals):
     }
 
 
-def read_data(config, dashboard_only=False):
+def read_data(config, endpoint, filters=None):
     with connect(config) as connection, connection.cursor() as cursor:
         cursor.execute("SET SESSION max_execution_time = 4000")
         cursor.execute("START TRANSACTION READ ONLY")
-        summary = dashboard(cursor)
-        if dashboard_only:
+        if endpoint == "options":
+            return dashboard_options(cursor)
+        summary = dashboard(cursor, filters or {})
+        if endpoint == "dashboard":
             return summary
         return management(cursor, summary["totals"])
 
@@ -180,12 +270,15 @@ class ApiServer(HTTPServer):
         self.config = config
         self.cache = {}
 
-    def data(self, endpoint):
-        expires, cached = self.cache.get(endpoint, (0, None))
+    def data(self, endpoint, filters):
+        key = endpoint, tuple(sorted(filters.items()))
+        expires, cached = self.cache.get(key, (0, None))
         if time.monotonic() < expires:
             return cached
-        result = payload(read_data(self.config, dashboard_only=endpoint == "dashboard"))
-        self.cache[endpoint] = (time.monotonic() + CACHE_SECONDS, result)
+        result = payload(read_data(self.config, endpoint, filters))
+        if len(self.cache) >= CACHE_LIMIT and key not in self.cache:
+            del self.cache[next(iter(self.cache))]
+        self.cache[key] = (time.monotonic() + CACHE_SECONDS, result)
         return result
 
 
@@ -200,11 +293,17 @@ class Handler(BaseHTTPRequestHandler):
         if self.path == "/health":
             self.respond(200, b'{"status":"ok"}')
             return
-        if self.path not in ("/dashboard", "/management"):
+        path, _, query = self.path.partition("?")
+        if path not in ("/dashboard", "/management"):
             self.respond(404, b'{"error":"Not found"}')
             return
         try:
-            body = self.server.data(self.path[1:])
+            endpoint, filters = dashboard_request(query) if path == "/dashboard" else ("management", {})
+        except ValueError:
+            self.respond(400, b'{"error":"Invalid dashboard filters"}')
+            return
+        try:
+            body = self.server.data(endpoint, filters)
         except (pymysql.MySQLError, OSError, RuntimeError) as error:
             # The service log reports only the class, without driver diagnostics.
             print(f"Database read failed: {type(error).__name__}", file=sys.stderr)
@@ -231,8 +330,8 @@ def main():
     options = parser.parse_args()
     config = json.loads(options.config.read_text())
     if options.check:
-        summary = read_data(config, dashboard_only=True)
-        records = read_data(config)
+        summary = read_data(config, "dashboard")
+        records = read_data(config, "management")
         print(f"MySQL verified: {summary['totals']['records']} reports, {len(records['products'])} sample products.")
         return
     ApiServer(("127.0.0.1", options.port), config).serve_forever()
