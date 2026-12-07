@@ -26,3 +26,4 @@ INSERT INTO subcategories VALUES (1, 'CI fixture subcategory');
 INSERT INTO products VALUES (1, 'CI fixture lipstick', 1, 1, 'CI fixture brand', 1, 1, 'CSCP_IMPORT', '2012-01-02');
 INSERT INTO chemical_reports VALUES (1, 1, 1, '2012-01-01', NULL, '2012-01-01', 'CI fixture chemical', '1-00-0', 'CSCP_IMPORT', '2012-01-02');
 INSERT INTO product_chemical VALUES (1, 1);
+ALTER USER 'vanity_ci'@'%' WITH MAX_USER_CONNECTIONS 1;

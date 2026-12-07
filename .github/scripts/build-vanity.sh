@@ -4,8 +4,11 @@ set -euo pipefail
 repo=$(git rev-parse --show-toplevel)
 stage=$(mktemp -d)
 trap 'rm -rf -- "$stage"' EXIT
-git -C "$repo" archive HEAD:website | tar -xf - -C "$stage"
-cd "$stage"
+source="$stage/source"
+app="$stage/runtime"
+mkdir "$source"
+git -C "$repo" archive HEAD:website | tar -xf - -C "$source"
+cd "$source"
 
 # Keep the shipped application's source and its configuration in Git untouched.
 mv next.config.mjs project.next.config.mjs
@@ -23,14 +26,25 @@ export NEXT_TELEMETRY_DISABLED=1
 pnpm install --frozen-lockfile
 pnpm exec next build --experimental-build-mode compile
 
-app="$stage/.next/standalone"
+mysql_entry="$(realpath --relative-to="$source/node_modules" "$(node -p "require.resolve('mysql2/promise')")")"
+mv .next/standalone "$app"
 test -s "$app/server.js"
 cp -a public "$app/"
 cp -a .next/static "$app/.next/"
 test -z "$(find "$app" -name '.env*' -print -quit)"
+# Next can trace MySQL under pnpm's store without creating its top-level alias.
+# The production preload also resolves it from the runtime root.
+if [[ ! -e "$app/node_modules/mysql2" ]]; then
+  test -f "$app/node_modules/$mysql_entry"
+  ln -s -- "$(dirname "$mysql_entry")" "$app/node_modules/mysql2"
+fi
 
-# Exercise the actual packaged application with an isolated local MySQL service.
-NODE_ENV=production HOSTNAME=127.0.0.1 PORT=3000 node "$app/server.js" > "$stage/next.log" 2>&1 &
+# Run the standalone directory outside the checkout with the production pool cap.
+(
+  cd "$app"
+  exec env NODE_ENV=production HOSTNAME=127.0.0.1 PORT=3000 \
+    NODE_OPTIONS="--require=$repo/.github/scripts/mysql-pool-limit.cjs" node server.js
+) > "$stage/next.log" 2>&1 &
 server_pid=$!
 trap 'kill "$server_pid" 2>/dev/null || true; rm -rf -- "$stage"' EXIT
 ready=false
