@@ -1,0 +1,176 @@
+name: Deploy Beyond the Vanity updated-version
+
+on:
+  push:
+    branches: [updated-version]
+
+permissions: {}
+
+concurrency:
+  group: paid-site-beyondthevanity
+  cancel-in-progress: false
+
+jobs:
+  package:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    outputs:
+      digest: ${{ steps.package.outputs.digest }}
+    services:
+      mysql:
+        image: mysql:8.4
+        env:
+          MYSQL_ROOT_PASSWORD: local-ci-root-only
+          MYSQL_DATABASE: vanity_ci
+          MYSQL_USER: vanity_ci
+          MYSQL_PASSWORD: local-ci-app-only
+        ports:
+          - 3306/tcp
+        options: >-
+          --health-cmd="mysqladmin ping --silent"
+          --health-interval=5s
+          --health-timeout=5s
+          --health-retries=15
+    steps:
+      - uses: actions/checkout@1af3b93b6815bc44a9784bd300feb67ff0d1eeb3
+        with:
+          persist-credentials: false
+      - name: Check migration policy
+        run: |
+          set -euo pipefail
+          if [[ -n "$(git ls-tree -r --name-only HEAD -- deploy/migrations)" ]]; then
+            echo 'A separately reviewed RDS rollout is required before deploying migrations.' >&2
+            exit 1
+          fi
+      - uses: actions/setup-node@2028fbc5c25fe9cf00d9f06a71cc4710d4507903
+        with:
+          node-version: '24.21.0'
+          package-manager-cache: false
+      - name: Build and smoke-test the shipped Next.js runtime
+        id: package
+        env:
+          DB_HOST: 127.0.0.1
+          DB_PORT: ${{ job.services.mysql.ports['3306'] }}
+          DB_NAME: vanity_ci
+          DB_USER: vanity_ci
+          DB_PASSWORD: local-ci-app-only
+        run: |
+          set -euo pipefail
+          docker exec -i "${{ job.services.mysql.id }}" mysql -uroot -plocal-ci-root-only vanity_ci < .github/scripts/vanity_smoke.sql
+          npm install --global pnpm@12.3.4 --ignore-scripts
+          bash .github/scripts/build-vanity.sh
+          echo "digest=$(sha256sum artifact/site.tar.gz | cut -d ' ' -f 1)" >> "$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: vanity-next-${{ github.run_attempt }}
+          path: artifact/site.tar.gz
+          if-no-files-found: error
+          retention-days: 1
+
+  deploy:
+    needs: package
+    if: github.ref == 'refs/heads/updated-version'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 17
+    permissions:
+      contents: read
+      id-token: write
+    env:
+      AWS_REGION: us-east-1
+      INSTANCE_ID: i-068efaae507c5294d
+      RELEASE_BUCKET: msi-ust-paid-sites-173677044880-us-east-1
+      DOCUMENT_NAME: UST-Paid-beyondthevanity-DeployProduction
+      EXPECTED_SHA256: ${{ needs.package.outputs.digest }}
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: vanity-next-${{ github.run_attempt }}
+          path: artifact
+      - name: Verify package digest and current branch head
+        id: revision
+        run: |
+          set -euo pipefail
+          [[ "$EXPECTED_SHA256" =~ ^[0-9a-f]{64}$ ]]
+          printf '%s  %s\n' "$EXPECTED_SHA256" artifact/site.tar.gz | sha256sum --check --status
+          revision="$(gh api "repos/$GITHUB_REPOSITORY/branches/updated-version" --jq .commit.sha)"
+          if [[ "$revision" == "$GITHUB_SHA" ]]; then
+            echo 'deploy=true' >> "$GITHUB_OUTPUT"
+          else
+            echo 'Skipped because updated-version moved before deployment.' >> "$GITHUB_STEP_SUMMARY"
+          fi
+      - name: Assume the Beyond the Vanity production role
+        if: steps.revision.outputs.deploy == 'true'
+        uses: aws-actions/configure-aws-credentials@e1253824e5c10ff9df46874f81ed3ec929e19cfd
+        with:
+          role-to-assume: arn:aws:iam::173677044880:role/ust-paid-beyondthevanity-github
+          aws-region: us-east-1
+          allowed-account-ids: '173677044880'
+          role-session-name: paid-site-${{ github.run_id }}-${{ github.run_attempt }}
+      - name: Upload and start the fixed SSM deployment
+        if: steps.revision.outputs.deploy == 'true'
+        id: ssm
+        run: |
+          set -euo pipefail
+          key="paid-sites/beyondthevanity/$GITHUB_SHA/$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT.tar.gz"
+          checksum="$(printf '%s' "$EXPECTED_SHA256" | xxd -r -p | base64 -w0)"
+          aws s3api put-object --if-none-match '*' --bucket "$RELEASE_BUCKET" --key "$key" \
+            --body artifact/site.tar.gz --checksum-algorithm SHA256 --checksum-sha256 "$checksum" >/dev/null
+          revision="$(gh api "repos/$GITHUB_REPOSITORY/branches/updated-version" --jq .commit.sha)"
+          if [[ "$revision" != "$GITHUB_SHA" ]]; then
+            echo 'Skipped because updated-version moved during artifact upload.' >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          command_id="$(aws ssm send-command --instance-ids "$INSTANCE_ID" --document-name "$DOCUMENT_NAME" \
+            --parameters "ArtifactKey=$key,Sha256=$EXPECTED_SHA256,Revision=$GITHUB_SHA,RunId=$GITHUB_RUN_ID,RunAttempt=$GITHUB_RUN_ATTEMPT" \
+            --timeout-seconds 600 --query 'Command.CommandId' --output text)"
+          [[ "$command_id" =~ ^[0-9a-f-]{36}$ ]]
+          echo "command_id=$command_id" >> "$GITHUB_OUTPUT"
+          echo "SSM deployment command $command_id started." >> "$GITHUB_STEP_SUMMARY"
+      - name: Wait for EC2 and confirm both HTTPS hostnames
+        if: steps.ssm.outputs.command_id != ''
+        env:
+          COMMAND_ID: ${{ steps.ssm.outputs.command_id }}
+        run: |
+          set -euo pipefail
+          deadline=$((SECONDS + 750))
+          verified=false
+          while (( SECONDS < deadline )); do
+            if ! json="$(aws ssm get-command-invocation --instance-id "$INSTANCE_ID" --command-id "$COMMAND_ID" --output json 2>&1)"; then
+              case "$json" in
+                *InvocationDoesNotExist*|*Throttl*|*ServiceUnavailable*) sleep 8; continue ;;
+                *) echo 'SSM status lookup failed.' | tee -a "$GITHUB_STEP_SUMMARY"; exit 1 ;;
+              esac
+            fi
+            status="$(jq -r '.Status' <<<"$json")"
+            phase="$(jq -r '[.StandardOutputContent // "" | split("\n")[] | select(test("^DEPLOY_STATUS (activated|already-active|stale|failed-(preflight|download|validation|activation|health))$"))] | last // ""' <<<"$json")"
+            case "$status" in
+              Success)
+                echo "$phase" | tee -a "$GITHUB_STEP_SUMMARY"
+                case "$phase" in
+                  'DEPLOY_STATUS activated'|'DEPLOY_STATUS already-active') verified=true; break ;;
+                  'DEPLOY_STATUS stale') exit 0 ;;
+                  *) exit 1 ;;
+                esac
+                ;;
+              Failed|Cancelled|TimedOut|Undeliverable|Terminated)
+                echo "SSM deployment ended with status $status. $phase" | tee -a "$GITHUB_STEP_SUMMARY"
+                exit 1
+                ;;
+            esac
+            sleep 8
+          done
+          if [[ "$verified" != true ]]; then
+            echo "SSM polling expired. Check $COMMAND_ID before retrying." >> "$GITHUB_STEP_SUMMARY"
+            exit 1
+          fi
+          for host in beyondthevanity.space www.beyondthevanity.space; do
+            for route in / /dashboard /data-management; do
+              observed="$(curl --fail --silent --show-error --max-time 15 -o /dev/null -D - "https://$host$route" |
+                awk 'tolower($1)=="x-ust-revision:" {gsub(/\r/,"",$2); print $2}')"
+              [[ "$observed" == "$GITHUB_SHA" ]]
+            done
+            printf 'Verified %s at %s\n' "$host" "$GITHUB_SHA" >> "$GITHUB_STEP_SUMMARY"
+          done
