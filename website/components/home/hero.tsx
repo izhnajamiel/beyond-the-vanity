@@ -1,3 +1,4 @@
+
 import Image from 'next/image'
 import { siteConfig } from '@/lib/site-config'
 import type { DashboardSummary } from '@/lib/data/cscp-summary'
@@ -29,9 +30,7 @@ export function Hero({ summary }: { summary: DashboardSummary }) {
           <p className="mt-3 font-serif text-xl italic">{siteConfig.dataset.name}</p>
           <p className="mt-2 text-sm leading-relaxed text-muted-foreground">
             {fmt.format(summary.totals.records)} reported chemical records across{' '}
-            {fmt.format(summary.totals.products)} products, {summary.reportingWindow.start.slice(0, 4)}
-            {'–'}
-            {summary.reportingWindow.end.slice(0, 4)}.
+            {fmt.format(summary.totals.products)} products.
           </p>
         </aside>
 
@@ -55,7 +54,9 @@ export function Hero({ summary }: { summary: DashboardSummary }) {
               <li key={a}>{a}</li>
             ))}
           </ul>
-          <p className="mt-2 text-sm leading-relaxed text-muted-foreground">Business Intelligence consulting project</p>
+          <p className="mt-2 text-sm leading-relaxed text-muted-foreground">
+            Business Intelligence consulting project
+          </p>
         </aside>
       </div>
 
