@@ -1,5 +1,6 @@
 'use client'
 
+import Image from 'next/image'
 import Link from 'next/link'
 import { usePathname } from 'next/navigation'
 import { siteConfig } from '@/lib/site-config'
@@ -13,9 +14,14 @@ export function SiteHeader() {
     <header className="sticky top-0 z-40 bg-blush/95 backdrop-blur supports-[backdrop-filter]:bg-blush/85">
       <div className="mx-auto flex max-w-6xl flex-wrap items-center justify-between gap-x-6 gap-y-2 px-5 py-3">
         <Link href="/" className="flex items-center gap-2 text-foreground" aria-label="Beyond the Vanity, home">
-          <span className="flex size-9 items-center justify-center rounded-full border border-rose/60 bg-background/70 font-script text-xl text-rose">
-            B
-          </span>
+          <Image
+            src="/logo.png"
+            alt="Beyond the Vanity"
+            width={45}
+            height={45}
+            priority
+            className="rounded-full object-cover"
+          />
           <span className="font-script text-2xl text-rose">Beyond the Vanity</span>
         </Link>
         <nav aria-label="Main">
