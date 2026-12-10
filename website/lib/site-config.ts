@@ -13,7 +13,7 @@ export const siteConfig = {
   dataset: {
     name: 'Chemicals in Cosmetics',
     publisher: 'California Safe Cosmetics Program (CSCP), California Department of Public Health',
-    portalUrl: 'https://data.chhs.ca.gov/dataset/chemicals-in-cosmetics',
+    portalUrl: 'https://data.ca.gov/@california-department-of-public-health/chemicals-in-cosmetics/r/630f9115-0286-4dd6-9e4e-04d406555465',
     programUrl: 'https://www.cdph.ca.gov/Programs/CCDPHP/DEODC/OHB/CSCP/Pages/CSCP.aspx',
     reportableListUrl: 'https://www.cdph.ca.gov/ReportableIngredient',
     citation:
