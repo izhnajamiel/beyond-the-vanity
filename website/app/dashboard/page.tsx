@@ -70,14 +70,7 @@ export default async function DashboardPage({
           Insights Dashboard
         </ScriptTitle>
         <p className="mx-auto mt-5 max-w-2xl text-pretty text-sm uppercase tracking-[0.25em] text-foreground/75">
-          Chemical reporting patterns · CSCP{' '}
-          {s.reportingWindow.start
-            ? s.reportingWindow.start.slice(0, 4)
-            : '—'}
-          {'–'}
-          {s.reportingWindow.end
-            ? s.reportingWindow.end.slice(0, 4)
-            : '—'}
+          Chemical reporting patterns · CSCP
         </p>
         <PinkDivider className="mx-auto mt-8 max-w-md" />
       </header>
