@@ -44,6 +44,10 @@ export function DashboardFilters({
     router.replace(pathname, { scroll: false })
   }
 
+  const validBrands = brands.filter(
+    (item) => !item.name.toLowerCase().includes('(do not use)'),
+  )
+  
   const hasFilters = ['year', 'category', 'brand', 'company'].some(
     (key) => searchParams.has(key),
   )
@@ -111,7 +115,7 @@ export function DashboardFilters({
             className="mt-2 w-full rounded-full border border-blush bg-background px-4 py-3 text-sm normal-case tracking-normal text-foreground outline-none focus:border-rose"
           >
             <option value="">All Brands</option>
-            {brands.map((item) => (
+            {validBrands.map((item) => (
               <option key={item.id} value={item.id}>
                 {item.name}
               </option>
